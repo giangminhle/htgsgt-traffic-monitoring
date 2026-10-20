@@ -1,0 +1,24 @@
+# Môi trường và bộ nhớ đệm
+HTGSGT/venv/
+__pycache__/
+*.pyc
+
+# Bí mật (mật khẩu PostgreSQL) - TUYỆT ĐỐI không đưa lên
+.env
+HTGSGT/.env
+
+# Dữ liệu và kết quả nặng (lưu trên Google Drive / Roboflow)
+HTGSGT/data/videos/
+HTGSGT/data/train_extra_yolo/
+HTGSGT/data/val_extra_yolo/
+HTGSGT/output/
+*.mp4
+*.mov
+*.avi
+*.zip
+
+# Trọng số model (lưu trên Google Drive)
+*.pt
+
+# File sao luu tam
+*_backup.csv

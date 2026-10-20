@@ -1,0 +1,9 @@
+# ByteTrack cho video giao thông VN (xe máy nhỏ, độ tin cậy thường 0.4-0.6)
+# Khác custom_bytetrack.yaml: hạ ngưỡng để xe có conf vừa phải vẫn tạo được track mới.
+tracker_type: bytetrack
+track_high_thresh: 0.4   # cũ 0.5: ngưỡng cho vòng ghép thứ nhất
+track_low_thresh: 0.1
+new_track_thresh: 0.45   # cũ 0.6: ngưỡng tạo track mới
+track_buffer: 60
+match_thresh: 0.8
+fuse_score: True
