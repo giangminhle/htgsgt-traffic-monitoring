@@ -11,6 +11,7 @@ HTGSGT/.env
 HTGSGT/data/videos/
 HTGSGT/data/train_extra_yolo/
 HTGSGT/data/val_extra_yolo/
+HTGSGT/data/train_extra_fixed/
 HTGSGT/output/
 *.mp4
 *.mov
