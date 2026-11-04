@@ -24,17 +24,24 @@ def read_csv(path):
         return [dict(frame=int(r["frame"]), vehicle_type=r["vehicle_type"]) for r in csv.DictReader(f)]
 
 
-def read_run(run_id):
+def read_run(run_id, gt_path=None):
     import db_handler as db
     from sqlalchemy import text
     with db.engine.connect() as c:
+        if run_id == 0:      # --run 0: lấy run MỚI NHẤT của đúng video ứng với file đếm tay
+            stem = os.path.basename(gt_path).replace("_manual.csv", "")
+            r = c.execute(text("SELECT max(run_id) FROM processing_runs WHERE video_source ILIKE :v"),
+                          dict(v=f"%{stem}.%")).scalar()
+            if r is None:
+                raise SystemExit(f"Không có run nào của video {stem}")
+            run_id = r
         rows = c.execute(text("SELECT frame_idx, vehicle_type FROM vehicles WHERE run_id = :r ORDER BY frame_idx"),
                          dict(r=run_id)).fetchall()
         meta = c.execute(text("SELECT video_source, model_name, video_fps FROM processing_runs WHERE run_id = :r"),
                          dict(r=run_id)).fetchone()
     if meta is None:
         raise SystemExit(f"Không có run_id {run_id}")
-    return [dict(frame=r[0], vehicle_type=r[1]) for r in rows], meta
+    return [dict(frame=r[0], vehicle_type=r[1]) for r in rows], meta, run_id
 
 
 def match_events(gt, pred, tol_frames):
@@ -62,20 +69,28 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", required=True)
     g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--run", type=int)
+    g.add_argument("--run", type=int, help="run_id; 0 = run mới nhất của video ứng với --gt")
     g.add_argument("--pred")
     ap.add_argument("--fps", type=float, default=None, help="chỉ cần khi dùng --pred")
     ap.add_argument("--tol", type=float, default=1.0, help="độ lệch thời gian tối đa (giây) khi ghép sự kiện")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--from", dest="t_from", type=float, default=0.0, help="chỉ đánh giá từ giây này")
+    ap.add_argument("--to", dest="t_to", type=float, default=None,
+                    help="chỉ đánh giá tới giây này (dùng khi chỉ đếm tay một đoạn, vd --to 90)")
     a = ap.parse_args()
 
     gt = read_csv(a.gt)
     if a.run is not None:
-        pred, (video, model, fps) = read_run(a.run)
+        pred, (video, model, fps), a.run = read_run(a.run, a.gt)
         label = f"run #{a.run} | {video} | {model}"
     else:
         pred, fps, label = read_csv(a.pred), (a.fps or 30.0), os.path.basename(a.pred)
     tol_frames = int(round(a.tol * fps))
+    if a.t_from or a.t_to:
+        lo, hi = a.t_from * fps, (a.t_to * fps if a.t_to else float("inf"))
+        gt = [e for e in gt if lo <= e["frame"] <= hi]
+        pred = [e for e in pred if lo <= e["frame"] <= hi]
+        label += f" | đoạn {a.t_from:g}s-{a.t_to if a.t_to else 'hết'}s"
 
     print(f"=== {label} ===")
     print(f"Ground truth: {os.path.basename(a.gt)} | độ lệch ghép tối đa {a.tol}s ({tol_frames} frame)\n")

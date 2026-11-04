@@ -24,9 +24,11 @@ import cv2
 from ultralytics import YOLO
 
 NAMES = ["car", "motorcycle", "bus", "truck"]
-TEST_VIDEOS = {"vn_day_light_gt", "vn_day_medium", "vn_night_light", "vn_night_dense",
-               "16630374_3840_2160_25fps", "16630352_3840_2160_25fps",
-               "20079154-uhd_3840_2160_24fps", "13602683_3840_2160_24fps"}
+# Video dùng để TEST (có đếm tay) và video cùng địa điểm với chúng -> không được dùng để train.
+# (vn_night_dense / 13602683 đã chuyển sang TRAIN vì không có đếm tay; xem ghi chú trong báo cáo)
+TEST_VIDEOS = {"vn_day_light_gt", "vn_day_medium", "vn_night_light",
+               "16630374_3840_2160_25fps", "16630352_3840_2160_25fps", "20079154-uhd_3840_2160_24fps",
+               "self_day_test", "self_dusk_test", "IMG_4723", "IMG_4724", "IMG_4716"}
 
 
 def main():
@@ -40,8 +42,12 @@ def main():
     ap.add_argument("--size", type=int, default=640)
     a = ap.parse_args()
 
-    vids = sorted(f for ext in ("mp4", "mov", "MOV", "MP4", "avi", "mkv")
-                  for f in glob.glob(os.path.join(a.videos, f"*.{ext}")))
+    # Windows không phân biệt hoa/thường: *.mp4 và *.MP4 trả về cùng file -> khử trùng lặp
+    found = {}
+    for ext in ("mp4", "mov", "MOV", "MP4", "avi", "mkv"):
+        for f in glob.glob(os.path.join(a.videos, f"*.{ext}")):
+            found.setdefault(os.path.normcase(os.path.abspath(f)), f)
+    vids = sorted(found.values())
     if not vids:
         raise SystemExit(f"Không có video trong {a.videos}")
     for v in vids:
@@ -84,7 +90,7 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader(); w.writerows(rows)
     print(f"\nTổng: {len(rows)} ảnh, {total_boxes} box nháp -> {a.out}")
-    print("Tiếp theo: nén thư mục này thành zip và upload lên Roboflow (định dạng YOLOv8) để sửa nhãn.")
+    print(f"Tiếp theo: python src/cvat_yolo.py pack --src {a.out} --zip {a.out}_cvat.zip  (rồi nạp lên CVAT, YOLO 1.1)")
 
 
 if __name__ == "__main__":

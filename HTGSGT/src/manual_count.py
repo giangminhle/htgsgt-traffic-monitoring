@@ -16,6 +16,11 @@ Kết quả lưu (và tự lưu sau mỗi lần bấm) ở data/ground_truth/<t�
 Chạy lại lệnh cũ sẽ nạp tiếp file đã có, nhảy tới sự kiện cuối để đếm tiếp.
 Đếm nhiều lượt (vd lượt 1 xe máy, lượt 2 ô tô): thêm --start 1 để quay về đầu video; sự kiện mới được ghi thêm
 vào cùng file. Phím z chỉ hoàn tác các lần bấm trong lần mở hiện tại.
+
+ĐẾM MỘT ĐOẠN (đỡ mất thời gian): --end 90 -> chỉ đếm 90 giây đầu, tới đó video tự dừng.
+Khi đánh giá nhớ dùng cùng đoạn: python src/eval_counting.py ... --to 90
+Lượt KIỂM TRA LẠI (giảm bỏ sót): chạy lại với --start 1; mỗi xe đã bấm sẽ hiện chữ xanh "DA DEM" đúng lúc
+nó qua vạch -> xe nào qua vạch mà KHÔNG hiện chữ là xe bị sót, bấm bổ sung.
 """
 import argparse
 import collections
@@ -57,6 +62,8 @@ def main():
                     help='vùng đếm theo chiều ngang, vd "0.10,0.95" (giống --zone của step3_counting); ngoài vùng vẽ màu đỏ')
     ap.add_argument("--start", type=int, default=None,
                     help="bắt đầu từ frame này (vd 1 để đếm lượt thứ hai từ đầu video); mặc định: sau sự kiện cuối")
+    ap.add_argument("--end", type=float, default=None,
+                    help="chỉ đếm tới giây này (vd 90); video tự dừng ở đó")
     a = ap.parse_args()
 
     out = a.out or os.path.join("data", "ground_truth",
@@ -66,6 +73,8 @@ def main():
         raise SystemExit(f"Không mở được {a.video}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    if a.end:
+        n = min(n, int(a.end * fps) + 1)          # không cho chạy quá đoạn cần đếm
     W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     scale = a.width / W
     line_y = int(H * a.line)
@@ -117,6 +126,14 @@ def main():
             cv2.line(view, (x0, ly), (x1, ly), (0, 255, 255), 2)
         else:
             cv2.line(view, (0, ly), (vw, ly), (0, 255, 255), 2)
+        # sự kiện đã bấm ở gần frame này -> hiện chữ để lượt kiểm tra lại thấy xe nào đã được đếm
+        near = [e for e in events if abs(e["frame"] - pos) <= max(2, int(0.3 * fps))]
+        for k_, e in enumerate(near):
+            cv2.putText(view, f"DA DEM: {e['vehicle_type']}", (vw - 330, ly - 12 - 30 * k_),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2, cv2.LINE_AA)
+        if pos >= n and a.end:
+            cv2.putText(view, f"HET DOAN DEM ({a.end:.0f}s) - bam q de luu", (10, view.shape[0] - 20),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2, cv2.LINE_AA)
         cnt = collections.Counter(e["vehicle_type"] for e in events)
         hud = [f"frame {pos}/{n}  t={pos / fps:6.1f}s  toc do {SPEEDS[speed_i]}x  {'DUNG' if paused else 'CHAY'}",
                f"huong dang ghi: {direction.upper()}   (d de doi)",

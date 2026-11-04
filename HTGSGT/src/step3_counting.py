@@ -48,6 +48,17 @@ def parse_args():
     p.add_argument("--no-db", action="store_true", help="không ghi PostgreSQL (dùng khi chỉ đo/so sánh)")
     p.add_argument("--mot-out", default=None, help="ghi kết quả tracking dạng MOTChallenge (để tính IDF1/MOTA)")
     p.add_argument("--note", default=None)
+    p.add_argument("--show", action="store_true",
+                   help="hiện cửa sổ xem trực tiếp khi xử lý (dùng khi demo); bấm q để dừng sớm")
+    p.add_argument("--exclude", action="append", default=[],
+                   help='vùng LOẠI TRỪ cố định "x0,y0,x1,y1" (tỷ lệ khung hình), vd gương cầu, biển quảng cáo; '
+                        'box có tâm nằm trong vùng này bị bỏ qua. Lặp lại tham số cho nhiều vùng')
+    p.add_argument("--events-out", default=None,
+                   help="ghi các lượt đếm ra CSV (frame,vehicle_type,direction,track_id) để eval_counting.py --pred")
+    p.add_argument("--sequential", action="store_true",
+                   help="đọc/ghi video tuần tự trong cùng luồng (cách cũ). Mặc định: đọc và ghi ở luồng riêng, song song với model")
+    p.add_argument("--half", action="store_true", help="suy luận FP16 trên GPU (nhanh hơn, kết quả có thể lệch rất nhẹ)")
+    p.add_argument("--max-sec", type=float, default=None, help="chỉ xử lý N giây đầu của video (vd 30 khi demo)")
     p.add_argument("--no-stretch", action="store_true",
                    help="KHÔNG kéo giãn frame. Mặc định kéo giãn frame về imgsz x imgsz (giống ảnh train đã bị stretch)")
     p.add_argument("--imgsz", type=int, default=640)
@@ -113,6 +124,8 @@ def main():
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    if a.max_sec:
+        n_frames = min(n_frames, int(a.max_sec * fps))
 
     out_path = a.out or os.path.join(
         "output", f"{os.path.splitext(video_name)[0]}__{os.path.splitext(model_name)[0]}.mp4")
@@ -130,9 +143,11 @@ def main():
     else:
         zx0, zx1 = 0, W
         counter = LineCounter(line_y)
+    excl = [[float(v) for v in e.split(",")] for e in a.exclude]
     stretch = not a.no_stretch
     cfg_note = (f"stretch={'on' if stretch else 'off'}, imgsz={a.imgsz}, tracker={os.path.basename(a.tracker)}, "
-                f"conf={a.conf}, line={a.line}" + (f", zone={a.zone}" if a.zone else ""))
+                f"conf={a.conf}, line={a.line}" + (f", zone={a.zone}" if a.zone else "")
+               + "".join(f", exclude={e}" for e in a.exclude))
     note = f"{a.note} | {cfg_note}" if a.note else cfg_note
     print("Cấu hình:", cfg_note)
 
@@ -143,6 +158,7 @@ def main():
                               a.line, a.conf, a.iou, device, out_path, note)
         print(f"run_id = {run_id}")
 
+    ev_rows = []
     mot = None
     if a.mot_out:
         os.makedirs(os.path.dirname(a.mot_out) or ".", exist_ok=True)
@@ -150,12 +166,63 @@ def main():
 
     print(f"Video: {video_name} | {W}x{H} | {fps:.2f} FPS | {n_frames} frame | thiết bị: {device}")
     frame_idx = 0
+    stop_at = int(a.max_sec * fps) if a.max_sec else None
+    if a.show:
+        cv2.namedWindow("HTGSGT - xu ly video", cv2.WINDOW_NORMAL)
+        cv2.resizeWindow("HTGSGT - xu ly video", 1280, int(1280 * H / W))
+    use_half = a.half and device != "cpu"
+    prof = dict(doc=0.0, model=0.0, xu_ly=0.0, ghi=0.0)   # thời gian (s) từng công đoạn, cộng dồn
+    io_time = dict(giai_ma=0.0, ma_hoa=0.0)                # thời gian thật của luồng đọc / luồng ghi
+
+    # ---- Đọc và ghi video ở luồng riêng: giải mã frame tiếp theo và mã hóa frame trước diễn ra
+    #      song song với lúc GPU chạy model, thay vì nối đuôi nhau. Thứ tự frame được giữ nguyên nhờ hàng đợi.
+    import queue
+    import threading
+    stop_flag = threading.Event()
+    rq, wq = queue.Queue(maxsize=32), queue.Queue(maxsize=32)
+
+    def reader():
+        n = 0
+        while not stop_flag.is_set() and not (stop_at and n >= stop_at):
+            t = time.perf_counter()
+            ok, f = cap.read()
+            io_time["giai_ma"] += time.perf_counter() - t
+            if not ok:
+                break
+            n += 1
+            rq.put(f)
+        rq.put(None)
+
+    def writer_loop():
+        while True:
+            f = wq.get()
+            if f is None:
+                break
+            t = time.perf_counter()
+            writer.write(f)
+            io_time["ma_hoa"] += time.perf_counter() - t
+
     t0 = time.perf_counter()
+    if not a.sequential:
+        th_r = threading.Thread(target=reader, daemon=True)
+        th_w = threading.Thread(target=writer_loop, daemon=True)
+        th_r.start(); th_w.start()
     while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
+        tq = time.perf_counter()
+        if a.sequential:
+            if stop_at and frame_idx >= stop_at:
+                break
+            ok, frame = cap.read()
+            io_time["giai_ma"] += time.perf_counter() - tq
+            if not ok:
+                break
+        else:
+            frame = rq.get()
+            if frame is None:
+                break
         frame_idx += 1
+        tm = time.perf_counter()
+        prof["doc"] += tm - tq
 
         if stretch:   # kéo giãn về imgsz x imgsz như ảnh train, rồi đổi box về tọa độ frame gốc
             src = cv2.resize(frame, (a.imgsz, a.imgsz))
@@ -163,9 +230,13 @@ def main():
         else:
             src, sx, sy = frame, 1.0, 1.0
         r = model.track(src, imgsz=a.imgsz, classes=model_classes, conf=a.conf, iou=a.iou, persist=True,
-                        tracker=a.tracker, verbose=False)[0]
+                        tracker=a.tracker, verbose=False, half=use_half)[0]
+        tp = time.perf_counter()
+        prof["model"] += tp - tm
 
         cv2.line(frame, (zx0, line_y), (zx1, line_y), (0, 255, 255), 2)
+        for e in excl:
+            cv2.rectangle(frame, (int(e[0] * W), int(e[1] * H)), (int(e[2] * W), int(e[3] * H)), (128, 128, 128), 1)
         if r.boxes.id is not None:
             boxes = r.boxes.xyxy.cpu().numpy() * [sx, sy, sx, sy]
             ids = r.boxes.id.int().cpu().tolist()
@@ -176,12 +247,15 @@ def main():
                 if name is None:
                     continue
                 cy = (y1 + y2) / 2
+                if any(e[0] <= (x1 + x2) / 2 / W <= e[2] and e[1] <= cy / H <= e[3] for e in excl):
+                    continue          # vật cố định bị nhận nhầm (gương cầu...) -> bỏ qua hoàn toàn
                 ev = counter.update(tid, name, cy, (x1 + x2) / 2)
                 if ev:
                     final_cls, direction = ev
                     t_video = start_time + timedelta(seconds=(frame_idx - 1) / fps)
                     if db:
                         db.record_vehicle(run_id, tid, final_cls, t_video, frame_idx, direction, video_name)
+                    ev_rows.append((frame_idx, final_cls, direction, tid))
                     print(f"[frame {frame_idx}] +1 {final_cls} (ID {tid}, {direction}) -> {counter.counts}")
                 if mot:
                     mot.write(f"{frame_idx},{tid},{x1:.1f},{y1:.1f},{x2-x1:.1f},{y2-y1:.1f},{cf:.3f},-1,-1,-1\n")
@@ -190,11 +264,28 @@ def main():
                 cv2.putText(frame, f"{name} #{tid}", (int(x1), max(15, int(y1) - 5)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, col, 2)
 
-        y = 35
-        for t in TYPES:
-            cv2.putText(frame, f"{t}: {counter.counts[t]}", (15, y), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
-            y += 35
-        writer.write(frame)
+        # bảng số đếm có nền tối cho dễ đọc
+        el_now = time.perf_counter() - t0
+        lines = [f"{t}: {counter.counts[t]}" for t in TYPES] + [f"TONG: {sum(counter.counts.values())}",
+                                                                  f"{frame_idx / el_now if el_now > 0 else 0:.1f} FPS xu ly"]
+        panel = frame[5:5 + 34 * len(lines) + 10, 5:300]
+        panel[:] = (panel * 0.35).astype(panel.dtype)
+        for k, s_ in enumerate(lines):
+            col = COLORS.get(TYPES[k], (255, 255, 255)) if k < len(TYPES) else (255, 255, 255)
+            cv2.putText(frame, s_, (15, 38 + 34 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.9, col, 2, cv2.LINE_AA)
+        tw = time.perf_counter()
+        prof["xu_ly"] += tw - tp
+        if a.sequential:
+            writer.write(frame)
+            io_time["ma_hoa"] += time.perf_counter() - tw
+        else:
+            wq.put(frame)
+        prof["ghi"] += time.perf_counter() - tw
+        if a.show:
+            cv2.imshow("HTGSGT - xu ly video", frame)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                print("Dừng sớm theo yêu cầu (phím q)")
+                break
 
         step = max(1, n_frames // 10) if n_frames > 0 else 250
         if frame_idx % step == 0:
@@ -203,7 +294,24 @@ def main():
             left = (n_frames - frame_idx) / cur if cur > 0 and n_frames > 0 else 0
             print(f"  ... frame {frame_idx}/{n_frames} | {cur:.1f} FPS | còn khoảng {left:.0f}s")
 
+    if not a.sequential:
+        stop_flag.set()
+        while th_r.is_alive():            # xả hàng đợi đọc để luồng đọc không bị kẹt khi dừng sớm
+            try:
+                rq.get(timeout=0.1)
+            except queue.Empty:
+                pass
+        wq.put(None)
+        th_w.join()                       # chờ ghi xong frame cuối -> thời gian đo là end-to-end thật
     elapsed = time.perf_counter() - t0
+    if a.events_out:
+        os.makedirs(os.path.dirname(a.events_out) or ".", exist_ok=True)
+        with open(a.events_out, "w", encoding="utf-8") as f:
+            f.write("frame,vehicle_type,direction,track_id\n")
+            for r_ in ev_rows:
+                f.write(",".join(map(str, r_)) + "\n")
+    if a.show:
+        cv2.destroyAllWindows()
     cap.release()
     writer.release()
     if mot:
@@ -218,6 +326,15 @@ def main():
         print(f"{t:11s}: {counter.counts[t]}")
     print(f"TỔNG       : {sum(counter.counts.values())}")
     print(f"\n=== TỐC ĐỘ XỬ LÝ (end-to-end, thiết bị: {device}) ===")
+    if frame_idx:
+        ms = lambda v: v / frame_idx * 1000
+        print(f"Chế độ: {'tuần tự' if a.sequential else 'song song (đọc/ghi ở luồng riêng)'}"
+              f"{' | FP16' if use_half else ''}")
+        print(f"Thời gian trung bình mỗi frame (luồng chính): chờ/đọc frame {ms(prof['doc']):.1f} ms | "
+              f"model+tracking {ms(prof['model']):.1f} ms | đếm+vẽ+ghi DB {ms(prof['xu_ly']):.1f} ms | "
+              f"ghi video {ms(prof['ghi']):.1f} ms")
+        print(f"Công việc thực của khâu vào/ra: giải mã {ms(io_time['giai_ma']):.1f} ms/frame | "
+              f"mã hóa {ms(io_time['ma_hoa']):.1f} ms/frame")
     print(f"{frame_idx} frame trong {elapsed:.1f} s -> {proc_fps:.2f} FPS | video gốc {fps:.2f} FPS "
           f"| tỷ lệ {proc_fps / fps:.2f}x")
     if proc_fps >= fps:
