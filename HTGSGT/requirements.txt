@@ -1,0 +1,30 @@
+# Môi trường đã kiểm thử: Windows 11, Python 3.11.9, GPU NVIDIA RTX 2050 (CUDA 12.4)
+# Cài PyTorch bản GPU trước (bỏ qua nếu chỉ chạy CPU):
+#   python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+# Sau đó:
+#   python -m pip install -r requirements.txt
+
+# Phát hiện và theo dõi
+ultralytics==8.4.182
+torch==2.6.0
+torchvision==0.21.0
+opencv-python==5.0.0.93
+lap==0.5.13
+numpy==2.4.6
+scipy==1.17.1
+PyYAML==6.0.3
+pillow==12.3.0
+
+# Cơ sở dữ liệu
+SQLAlchemy==2.0.52
+psycopg2-binary==2.9.12
+
+# Dashboard
+streamlit==1.62.0
+altair==6.2.2
+pandas==3.0.5
+
+# Video và đánh giá
+imageio-ffmpeg==0.6.0
+motmetrics==1.4.0
+matplotlib==3.11.1
