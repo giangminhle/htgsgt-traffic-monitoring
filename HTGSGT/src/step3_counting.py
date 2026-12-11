@@ -167,9 +167,6 @@ def main():
     print(f"Video: {video_name} | {W}x{H} | {fps:.2f} FPS | {n_frames} frame | thiết bị: {device}")
     frame_idx = 0
     stop_at = int(a.max_sec * fps) if a.max_sec else None
-    if a.show:
-        cv2.namedWindow("HTGSGT - xu ly video", cv2.WINDOW_NORMAL)
-        cv2.resizeWindow("HTGSGT - xu ly video", 1280, int(1280 * H / W))
     use_half = a.half and device != "cpu"
     prof = dict(doc=0.0, model=0.0, xu_ly=0.0, ghi=0.0)   # thời gian (s) từng công đoạn, cộng dồn
     io_time = dict(giai_ma=0.0, ma_hoa=0.0)                # thời gian thật của luồng đọc / luồng ghi
@@ -192,6 +189,29 @@ def main():
             n += 1
             rq.put(f)
         rq.put(None)
+
+    # ---- Cửa sổ xem trực tiếp (--show) chạy ở luồng riêng: chỉ hiện frame mới nhất (bỏ frame nếu vẽ không kịp)
+    #      và thu nhỏ trước khi hiện, để việc hiển thị không làm chậm xử lý.
+    show_q, quit_flag = queue.Queue(maxsize=1), threading.Event()
+
+    def display_loop():
+        win = "HTGSGT - xu ly video"
+        cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
+        dw = 1280
+        dh = int(dw * H / W)
+        while True:
+            f = show_q.get()
+            if f is None:
+                break
+            cv2.imshow(win, cv2.resize(f, (dw, dh), interpolation=cv2.INTER_AREA))
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                quit_flag.set()
+        cv2.destroyWindow(win)
+
+    th_d = None
+    if a.show:
+        th_d = threading.Thread(target=display_loop, daemon=True)
+        th_d.start()
 
     def writer_loop():
         while True:
@@ -282,8 +302,11 @@ def main():
             wq.put(frame)
         prof["ghi"] += time.perf_counter() - tw
         if a.show:
-            cv2.imshow("HTGSGT - xu ly video", frame)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
+            try:
+                show_q.put_nowait(frame)
+            except queue.Full:
+                pass                          # cửa sổ đang vẽ frame trước -> bỏ qua frame này khi hiển thị
+            if quit_flag.is_set():
                 print("Dừng sớm theo yêu cầu (phím q)")
                 break
 
@@ -310,8 +333,13 @@ def main():
             f.write("frame,vehicle_type,direction,track_id\n")
             for r_ in ev_rows:
                 f.write(",".join(map(str, r_)) + "\n")
-    if a.show:
-        cv2.destroyAllWindows()
+    if th_d is not None:
+        try:
+            show_q.get_nowait()
+        except queue.Empty:
+            pass
+        show_q.put(None)
+        th_d.join(timeout=3)
     cap.release()
     writer.release()
     if mot:

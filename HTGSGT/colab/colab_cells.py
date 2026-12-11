@@ -1,11 +1,16 @@
 # =====================================================================================
-# Colab - Thí nghiệm dữ liệu M1-M4 (giữ nguyên YOLOv8n, chỉ thay đổi DỮ LIỆU train)
-#   M1 = UA + VN                       (đã có: yolov8n_ft_ua_vn, không train lại)
+# Colab - huấn luyện và đánh giá các mô hình của đề tài (Ultralytics 8.4, GPU T4)
+#   M1 = UA + VN                       (yolov8n_ft_ua_vn, huấn luyện ở notebook trước, không train lại)
 #   M2 = VN                            (chỉ dữ liệu Việt Nam công khai)
-#   M3 = UA/5 + VN + dữ liệu tự gán    (mô hình đề xuất)
+#   M3 = UA/5 + VN + dữ liệu tự gán
 #   M4 = VN + dữ liệu tự gán
+#   S3 = YOLOv8s, dữ liệu giống M3     (Cell C.11)
+#   N5 = YOLOv8n, M3 + ảnh đêm         (Cell C.11)
+#   S5 = YOLOv8s, M3 + ảnh đêm         (Cell C.11) -> MÔ HÌNH CUỐI
+# Siêu tham số chung: epochs 50, patience 10, imgsz 640, batch 16, optimizer auto (AdamW), seed 0.
 # Cùng tập valid (dataset_final/valid) để chọn best epoch; cùng test_ua / test_vn để báo cáo.
-# Chạy lần lượt: Cell 0 (khởi động như mọi lần) -> C.9a -> C.9b -> C.10
+# Chạy lần lượt: Cell 0 (mount Drive, giải nén dataset_final_v2.zip) -> C.9a -> C.9b -> C.11 -> C.10
+# Mốc trước tinh chỉnh (YOLOv8 gốc COCO và mô hình UA): xem cell_C13_coco_PR.py.
 # =====================================================================================
 
 # ============================ Cell C.9a: dựng 3 bộ dữ liệu ============================
@@ -222,7 +227,7 @@ for name, arch, data in jobs:
 # Xong thì chạy lại C.10 (đã thêm S3, N5, S5 vào danh sách) để có bảng mAP chung.
 
 
-# ============================ Cell C.12: đo FPS trên GPU T4 (tham khảo) ============================
+# ============================ Cell C.12: đo FPS trên GPU T4 (tham khảo, KHÔNG dùng trong báo cáo) ============================
 # Đo tốc độ phát hiện + theo dõi + vẽ + ghi video trên GPU, KHÔNG gồm ghi PostgreSQL (Colab không có DB).
 # Trong báo cáo ghi rõ điều kiện này; FPS end-to-end chính thức vẫn là số đo trên laptop (bench_fps.py).
 import cv2, time, torch

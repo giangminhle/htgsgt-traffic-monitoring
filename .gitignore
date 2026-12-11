@@ -23,3 +23,9 @@ HTGSGT/output/
 
 # File sao luu tam
 *_backup.csv
+
+# Ảnh trích từ video của bên thứ ba (Pexels, Vecteezy) - không phát tán lại
+HTGSGT/data/train_*_yolo/
+HTGSGT/data/train_*_fixed/
+HTGSGT/anh_baocao/
+*_cvat.zip

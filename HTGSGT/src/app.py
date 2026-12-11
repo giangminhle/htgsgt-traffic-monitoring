@@ -65,10 +65,12 @@ def load_vehicles(run_ids):
 
 
 def web_video(path):
-    """OpenCV ghi mp4v, trình duyệt không phát được -> chuyển sang H.264 một lần (cần imageio-ffmpeg)."""
+    """OpenCV ghi mp4v, trình duyệt không phát được -> chuyển sang H.264 một lần (cần imageio-ffmpeg).
+    Thu nhỏ về 1280 px và nén mạnh hơn để tệp còn vài chục MB: Streamlit phải nạp cả tệp video vào bộ nhớ
+    trước khi gửi cho trình duyệt, tệp hàng trăm MB sẽ không phát được hoặc rất lâu mới phát."""
     if not path or not os.path.exists(path):
         return None, f"Không tìm thấy file video: {path}"
-    web = os.path.splitext(path)[0] + "_web.mp4"
+    web = os.path.splitext(path)[0] + "_web720.mp4"
     if os.path.exists(web) and os.path.getmtime(web) >= os.path.getmtime(path):
         return web, None
     try:
@@ -76,7 +78,8 @@ def web_video(path):
     except ImportError:
         return None, "Cần cài thêm: pip install imageio-ffmpeg (để chuyển video sang H.264 cho trình duyệt)"
     cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", path,
-           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "26",
+           "-vf", "scale='min(1280,iw)':-2", "-an",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "28",
            "-movflags", "+faststart", web]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
@@ -141,7 +144,7 @@ veh = veh[veh["vehicle_type"].isin(sel_types)
 
 # ---------------------------------------------------------------- tiêu đề + chỉ số
 st.title("Hệ thống giám sát giao thông")
-st.caption("Phát hiện YOLOv8n · theo dõi ByteTrack · đếm qua vạch ảo · dữ liệu từ PostgreSQL. "
+st.caption("Phát hiện YOLOv8 · theo dõi ByteTrack · đếm qua vạch ảo · dữ liệu từ PostgreSQL. "
            "Hệ thống xử lý video có sẵn.")
 
 cols = st.columns(5)
