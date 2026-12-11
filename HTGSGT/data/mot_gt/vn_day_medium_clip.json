@@ -1,0 +1,16 @@
+{
+  "source": "vn_day_medium.mp4",
+  "start_frame": 101,
+  "n_frames": 300,
+  "fps": 25.0,
+  "width": 1920,
+  "height": 1080,
+  "roi": [
+    0.25,
+    0.62,
+    0.78,
+    1.0
+  ],
+  "start_s": 4.0,
+  "dur_s": 12.0
+}
